@@ -113,7 +113,7 @@
       const days=new Map();
       hourly.time.forEach((stamp,i)=>{
         const day=stamp.slice(0,10), hour=Number(stamp.slice(11,13)), minute=hour*60;
-        const operating=day==='2026-12-10' ? (hour>=15&&hour<22) : (hour>=9&&hour<22);
+        const operating=day===fzLaunchISO() ? (hour>=15&&hour<22) : (hour>=9&&hour<22);
         if(!operating || (day===today&&minute<Math.floor(currentMinute/60)*60))return;
         if(!days.has(day))days.set(day,[]);
         days.get(day).push({temp:Number(hourly.temperature_2m?.[i]),prob:Number(hourly.precipitation_probability?.[i]??0),rain:Number(hourly.precipitation?.[i]??0),code:Number(hourly.weather_code?.[i]??0)});
@@ -216,7 +216,7 @@
     }
   }
   const fzTodaySL=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const fzIsBeforeOpening=fieldId=>{const f=publicFields.find(x=>x.id===fieldId);return (f?.is_main||(!fieldId&&!publicFields.length))&&fzTodaySL()<String(siteSettings?.launch_date||'2026-12-10');};
+  const fzIsBeforeOpening=fieldId=>{const f=publicFields.find(x=>x.id===fieldId);return (f?.is_main||(!fieldId&&!publicFields.length))&&fzTodaySL()<fzLaunchISO();};
   const fzAdvanceAmount=fieldId=>fzIsBeforeOpening(fieldId)?0:500;
   function fzUpdateBookingPaymentCopy(){
     const isFree=fzAdvanceAmount($("#arenaFieldSelect")?.value)===0;
@@ -361,12 +361,13 @@
     });
     fzUpdateBookingPaymentCopy();
   }
+  function fzLaunchISO(){ return String(siteSettings?.launch_date || '2026-12-20'); }
   function fzFormatPublicLaunchDate(value){
-    const date=/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))?value:'2026-12-10';
-    try{return new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(date+'T12:00:00Z'));}catch{return '10 December 2026';}
+    const date=/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))?value:fzLaunchISO();
+    try{return new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(date+'T12:00:00Z'));}catch{return '20 December 2026';}
   }
   function fzApplyPublicLaunchDate(){
-    const planned=String(siteSettings?.launch_date||'2026-12-10');
+    const planned=fzLaunchISO();
     const text=fzFormatPublicLaunchDate(planned);
     document.querySelectorAll('[data-fz-launch-date]').forEach(el=>{el.textContent=text;});
     const label=$('#fzLaunchBookingNote');
@@ -385,7 +386,7 @@
   function fzCountdownDisplay(){
     const popup=$("#fzOpeningCountdown"),dayCount=$("#fzCountdownDays");
     if(!popup||!dayCount||!siteSettings?.opening_soon_enabled)return;
-    const launch=String(siteSettings.launch_date||'2026-12-10');
+    const launch=fzLaunchISO();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(launch)||fzTodaySL()>=launch)return;
     const days=Math.max(1,Math.ceil((new Date(launch+'T00:00:00+05:30').getTime()-Date.now())/86400000));
     dayCount.textContent=String(days).padStart(2,'0');
@@ -767,10 +768,10 @@
   const localISO = d => new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Colombo",year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
   const slDateTime = (date,hour,minute=0) => new Date(`${date}T${String(hour).padStart(2,"0")}:${String(minute).padStart(2,"0")}:00+05:30`);
   const dateInput = $("#arenaDate");
-  if (dateInput) { const earliest=String(siteSettings?.launch_date||'2026-12-10'); const today=localISO(new Date());dateInput.min=earliest>today?earliest:today;dateInput.value=dateInput.min; }
+  if (dateInput) { const earliest=fzLaunchISO(); const today=localISO(new Date());dateInput.min=earliest>today?earliest:today;dateInput.value=dateInput.min; }
   function openingPeriods(dateStr) {
     if (!dateStr) return [];
-    return dateStr==='2026-12-10' ? [[15,22]] : [[9,22]];
+    return dateStr===fzLaunchISO() && publicFields.find(f=>f.id===$("#arenaFieldSelect")?.value)?.is_main ? [[15,22]] : [[9,22]];
   }
   function openingHours(dateStr) {
     return openingPeriods(dateStr).flatMap(([start,end])=>Array.from({length:Math.round((end-start)*2)},(_,i)=>start+i*.5));
@@ -787,7 +788,7 @@
     const grid=$("#arenaSlots"),select=$("#arenaStartTime");if(!grid||!select)return;
     if(!db){grid.innerHTML='<div class="empty-state">Booking availability is temporarily unavailable.</div>';select.innerHTML='<option value="">Unavailable</option>';return;}
     const req=++fzSlotReq, date=dateInput?.value,field=$("#arenaFieldSelect")?.value;
-    if(date&&date<String(siteSettings?.launch_date||'2026-12-10')&&publicFields.find(f=>f.id===field)?.is_main){grid.innerHTML='<div class="empty-state">Imbulgoda bookings start on the planned opening date. Choose an opening-day or later session.</div>';select.innerHTML='<option value="">Choose an opening-day or later date</option>';return;}
+    if(date&&date<fzLaunchISO()&&publicFields.find(f=>f.id===field)?.is_main){grid.innerHTML='<div class="empty-state">Imbulgoda bookings start on the planned opening date. Choose an opening-day or later session.</div>';select.innerHTML='<option value="">Choose an opening-day or later date</option>';return;}
     if(!date||!field){grid.innerHTML='<div class="empty-state">Choose a field and date to see available times.</div>';select.innerHTML='<option value="">Choose a field and date</option>';return;}
     const hours=openingHours(date),dur=Number($("#arenaDuration").value||1),now=new Date(),closing=slDateTime(date,22);
     const futureHours=hours.filter(h=>{
@@ -917,7 +918,7 @@
     const modal=$('#fzSpotlightModal');
     if(!fieldId||!modal||sessionStorage.getItem('fzSpotlightSeen'))return;
     // Never stack player spotlight promotions on top of the pre-launch opening countdown.
-    if(fzTodaySL()<String(siteSettings?.launch_date||'2026-12-10'))return;
+    if(fzTodaySL()<fzLaunchISO())return;
     const {data,error}=await db.from('fz_spotlight_cards')
       .select('title,subtitle,image_url,card_type')
       .eq('field_id',fieldId)
@@ -956,11 +957,11 @@
     }
     const date=dateInput?.value,parts=(special&&specialTime?specialTime:chosen||'09:00').split(':').map(Number);
     const start=slDateTime(date,parts[0],parts[1]||0),end=new Date(start.getTime()+Number($("#arenaDuration").value||1)*3600000);
-    if(date==='2026-12-10' && start<slDateTime(date,15)){
-      status(el,'Opening day (10 December) bookings start at 15:00. Choose 15:00 or later.','error');return;
+    if(date===fzLaunchISO() && publicFields.find(f=>f.id===$("#arenaFieldSelect")?.value)?.is_main && start<slDateTime(date,15)){
+      status(el,'Opening day bookings start at 15:00. Choose 15:00 or later.','error');return;
     }
     if(!Number.isFinite(start.getTime())||start<=new Date()||(!special&&(start<slDateTime(date,9)||end>slDateTime(date,22)))){
-      status(el,'Choose a future session between 09:00 and 22:00. On 10 December, sessions begin at 15:00.','error');return;
+      status(el,'Choose a future session between 09:00 and 22:00.','error');return;
     }
     const fieldId=$("#arenaFieldSelect")?.value||null;
     if(!fieldId||!publicFields.some(f=>f.id===fieldId)){status(el,'Choose an available FIELDZERO field before booking. If the field list is still loading, refresh the page.','error');return;}

@@ -56,12 +56,12 @@ for (const target of targets) {
   });
   const publicLaunchDate=await page.locator('#arenaDate').getAttribute('min');
   const launchNoticeReady=await page.locator('#fzPrelaunchInfo [data-fz-launch-date]').count()===1;
-  const launchDateValid=Boolean(publicLaunchDate&&publicLaunchDate>='2026-12-10');
+  const launchDateValid=Boolean(publicLaunchDate&&publicLaunchDate>='2026-12-20');
   let timePeriodTest='not-run';
   try{
-    await page.locator('#bookingExperience').selectOption('Quick Skirmish');
+    await page.locator('#bookingExperience').selectOption('Team Deathmatch');
     await page.locator('#arenaDate').evaluate(input=>{
-      const date=new Date((input.min||'2026-12-10')+'T12:00:00Z');
+      const date=new Date((input.min||'2026-12-20')+'T12:00:00Z');
       date.setUTCDate(date.getUTCDate()+7);
       input.value=date.toISOString().slice(0,10);
       input.dispatchEvent(new Event('change',{bubbles:true}));
@@ -94,7 +94,7 @@ for (const target of targets) {
     }catch(e){mobileEntryTest='fail: '+String(e.message).slice(0,160);}
   }
   try{
-    await page.locator('[data-fz26-experience="Quick Skirmish"]').click({timeout:6000});
+    await page.locator('[data-fz26-experience="1-Hour Battle Mix"]').click({timeout:6000});
     firstTimerTest=await page.locator('#arenaDuration').inputValue()==='1'?'pass':'fail';
   }catch(e){firstTimerTest='fail: '+String(e.message).slice(0,160);}
   let routeTest='not-run',menuTest='not-applicable',hubTest='not-run';

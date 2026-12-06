@@ -797,14 +797,14 @@
         &&openingPeriods(date).some(([from,to])=>h>=from&&h+dur<=to);
     });
     if(!futureHours.some(h=>fzHourPeriod(h)===fzSlotPeriod)&&futureHours.length)fzSlotPeriod=fzHourPeriod(futureHours[0]);
-    const from=slDateTime(date,0).toISOString(),to=slDateTime(date,23,59).toISOString();
+    const from=slDateTime(date,0).toISOString(),to=new Date(new Date(from).getTime()+86400000).toISOString();
     const selectedMode=fzModeByName($("#bookingExperience")?.value);
     if(!selectedMode&&$("#bookingExperience")?.value!=='Other / Need advice'){
       grid.innerHTML='<div class="empty-state">Choose a game mode first to see the available arena or target-bay times.</div>';
       select.innerHTML='<option value="">Choose a game mode first</option>';return;
     }
     const selectedResource=selectedMode?.venue_resource||'arena';
-    const {data,error}=await db.from("public_arena_bookings").select("booking_start,booking_end,status,field_id,booking_resource").eq("field_id",field).eq("booking_resource",selectedResource).gte("booking_start",from).lte("booking_start",to);
+    const {data,error}=await db.from("public_arena_bookings").select("booking_start,booking_end,status,field_id,booking_resource").eq("field_id",field).eq("booking_resource",selectedResource).lt("booking_start",to).gt("booking_end",from);
     if(req!==fzSlotReq)return;
     if(error){grid.innerHTML='<div class="empty-state">Could not check availability. Please retry.</div>';select.innerHTML='<option value="">Availability unavailable</option>';return;}
     const rows=data||[],previous=select.value;
@@ -830,7 +830,7 @@
       return '<button type="button" class="arena-slot '+state+'" data-hour="'+timeLabel(h)+'" '+(state!=='free'?'disabled':'')+'><b>'+timeLabel(h)+'</b><small>'+(targetMode?'TARGET BAY':label)+'</small></button>';
     }).join('')||'<div class="empty-state">No target-bay openings remain in this period. Try another time.</div>':'<div class="empty-state">No upcoming times in this period. Choose another date.</div>';
     select.innerHTML='<option value="">Choose an available start time…</option>'+available.map(t=>'<option value="'+t+'">'+t+'</option>').join('');
-    if(available.includes(previous))select.value=previous;
+    if(available.includes(previous)){select.value=previous;grid.querySelectorAll('[data-hour]').forEach(slot=>slot.classList.toggle('chosen',slot.dataset.hour===previous));}
     grid.querySelectorAll('[data-hour]').forEach(button=>button.addEventListener('click',()=>{
       select.value=button.dataset.hour;
       grid.querySelectorAll('.arena-slot').forEach(slot=>slot.classList.toggle('chosen',slot===button));
@@ -838,6 +838,9 @@
     }));
   }
   if(dateInput){dateInput.addEventListener('change',loadArenaSlots);$("#arenaDuration").addEventListener('change',loadArenaSlots);loadArenaSlots();}
+  // Refresh the public availability without subscribing to private booking records.
+  const fzRefreshVisibleSlots=()=>{const panel=$("#calendar");if(!document.hidden&&panel&&panel.getBoundingClientRect().bottom>0&&panel.getBoundingClientRect().top<innerHeight&&!$("#submitArenaBooking")?.disabled)loadArenaSlots();};
+  if(dateInput){window.addEventListener("focus",fzRefreshVisibleSlots);document.addEventListener("visibilitychange",fzRefreshVisibleSlots);setInterval(fzRefreshVisibleSlots,30000);}
   const specialToggle=$("#specialRequest"); if(specialToggle) specialToggle.addEventListener("change",()=>{const slot=$("#arenaStartTime");slot.required=specialToggle.value!=="true";fzRenderModeInfo();});
   $("#bookingExperience")?.addEventListener('change',fzRenderModeInfo);
   document.querySelector('#arenaBookingForm [name="playerCount"]')?.addEventListener('change',fzRenderModeInfo);
@@ -944,6 +947,7 @@
   const arenaForm=$("#arenaBookingForm");
   if(arenaForm)arenaForm.addEventListener('submit',async e=>{
     e.preventDefault();
+    if($("#submitArenaBooking")?.disabled)return;
     const fd=new FormData(arenaForm),el=$("#arenaBookingStatus");
     if(!db){status(el,'Booking system is temporarily unavailable.','error');return;}
     const modeName=String(fd.get('experience')||''),mode=fzModeByName(modeName);
@@ -981,9 +985,16 @@
     button.disabled=true;button.textContent='SAVING RESERVATION…';
     let rpc;
     try{rpc=await db.rpc('fz_submit_arena_booking',{p_booking:payload});}
+    catch(err){rpc={error:err};}
     finally{button.disabled=false;fzUpdateBookingPaymentCopy();}
     const {data,error}=rpc||{};
-    if(error){status(el,error.message||'Could not submit reservation. Please try again.','error');return;}
+    if(error){
+      if(error.code==='23P01'||/already held or confirmed|no_overlap|exclusion constraint/i.test(error.message||'')){
+        status(el,'Sorry, another customer has reserved this time. Please choose a different available slot. Your booking was not created.','error');
+        await loadArenaSlots();
+      }else{status(el,error.message||'Could not submit reservation. Please try again.','error');}
+      return;
+    }
     const booking=data?.[0];if(!booking){status(el,'Reservation saved, but booking ID could not be loaded. Please contact FIELDZERO.','error');return;}
     try{
       let paymentInfo={};

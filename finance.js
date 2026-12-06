@@ -5,7 +5,7 @@ const money=x=>x==null?"Not classified":"Rs. "+Number(x).toLocaleString("en-LK",
 const title=x=>({landowner:"Landowner",manager:"Manager",owner:"Owner"}[x]||x);
 const monthNow=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Colombo",year:"numeric",month:"2-digit"}).format(new Date()).replace(/[^0-9-]/g,"");
 const currentMonth=/^\d{4}-\d{2}$/.test(monthNow)?monthNow:new Date().toISOString().slice(0,7);
-let offset=0,report=null,req=0;
+let offset=0,report=null,req=0,recordOffset=0,recordReq=0;
 $("month").value=currentMonth;$("rateForm").elements.effective.value=currentMonth;
 const roleHint=new URLSearchParams(location.search).get("role");if(["landowner","manager","owner"].includes(roleHint))$("loginTitle").textContent=title(roleHint)+" finance sign in";
 const status=t=>$("status").textContent=t||"";
@@ -25,10 +25,24 @@ function showReport(r){
  $("categories").innerHTML=table(["Type","Category","Amount"],r.categories.map(x=>cells(x.entry_type,x.category,money(x.amount))));
  $("transactions").innerHTML=table(["Date","Type","Category","Description","Amount","Method",...(r.owner?["Cost classification"]:[])],r.transactions.map(x=>[...cells(x.entry_date,x.entry_type,x.category,x.description,money(x.amount),x.payment_method),...(r.owner?[x.entry_type==="expense"?'<select aria-label="Expense classification" data-class="'+safe(x.id)+'"><option value="">Unclassified</option><option value="direct" '+(x.cost_type==="direct"?"selected":"")+'>Direct cost</option><option value="overhead" '+(x.cost_type==="overhead"?"selected":"")+'>Overhead</option></select>':"—"]:[])]));
  $("pageInfo").textContent=r.entry_count?String(offset+1)+"–"+Math.min(offset+100,r.entry_count)+" of "+r.entry_count+" transactions":"No transactions";$("prev").disabled=offset===0;$("next").disabled=offset+100>=r.entry_count;
- $("invoices").innerHTML=table(["Invoice","Date","Status","Total","Paid","Balance"],r.invoices.map(x=>cells(x.invoice_number,x.invoice_date,x.status,money(x.total_amount),money(x.amount_paid),money(x.balance_due))));
+ if($("recordDetails").open)loadRecords();
  $("accounts").innerHTML=table(["Account","Type","Book balance","Status"],r.accounts.map(x=>cells(x.account_name,x.account_type,money(x.book_balance),x.active?"Active":"Inactive")));
  $("ownerTools").hidden=!r.owner;$("adminLink").hidden=!r.owner;
  $("transactions").querySelectorAll("[data-class]").forEach(el=>el.addEventListener("change",async()=>{el.disabled=true;const q=el.value?db.from("fz_profit_cost_class").upsert({cashbook_id:el.dataset.class,cost_type:el.value}):db.from("fz_profit_cost_class").delete().eq("cashbook_id",el.dataset.class);const {error}=await q;if(error)status(error.message);await load(false);}));
+}
+async function loadRecords(){
+ if(!report)return;
+ const request=++recordReq,kind=$("recordKind").value,month=$("month").value;
+ $("recordInfo").textContent="Loading register…";$("recordPrev").disabled=true;$("recordNext").disabled=true;
+ const {data,error}=await db.rpc("fz_profit_finance_records",{p_month:month+"-01",p_kind:kind,p_offset:recordOffset});if(request!==recordReq)return;
+ if(error||!data){$("invoices").textContent="Register unavailable."; $("recordInfo").textContent=error?.message||"Try again.";return;}
+ let headers,rows;
+ if(kind==="invoices"){headers=["Invoice","Date","Status","Total","Paid","Balance"];rows=data.rows.map(x=>cells(x.invoice_number,x.invoice_date,x.status,money(x.total_amount),money(x.amount_paid),money(x.balance_due)));}
+ else if(kind==="payments"){headers=["Receipt","Invoice","Date","Amount","Method","Account"];rows=data.rows.map(x=>cells(x.receipt_number,x.invoice_number,x.payment_date,money(x.amount),x.payment_method,x.account_name));}
+ else{headers=["Account","Period start","Period end","Statement opening","Statement closing","Book closing","Difference","Status"];rows=data.rows.map(x=>cells(x.account_name,x.period_start,x.period_end,money(x.statement_opening),money(x.statement_closing),money(x.book_closing),money(x.difference),x.status));}
+ $("invoices").innerHTML=table(headers,rows);
+ $("recordInfo").textContent=data.count?String(recordOffset+1)+"–"+Math.min(recordOffset+100,data.count)+" of "+data.count+" records":"No records";
+ $("recordPrev").disabled=recordOffset===0;$("recordNext").disabled=recordOffset+100>=data.count;
 }
 async function loadOwner(r){
  const [rates,roles]=await Promise.all([db.from("fz_profit_share_rates").select("*").order("effective_month",{ascending:false}),db.from("fz_profit_partners").select("*").order("role_key")]);if(rates.error||roles.error){status((rates.error||roles.error).message);return;}
@@ -46,8 +60,13 @@ async function load(owner=true){
 }
 async function session(){if(!db){status("Financial service unavailable.");return;}const {data}=await db.auth.getSession();if(data.session){$("logout").hidden=false;await load();}else{$("dashboard").hidden=true;$("login").hidden=false;$("logout").hidden=true;}}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const form=e.currentTarget,fd=new FormData(form),b=form.querySelector("button");b.disabled=true;status("Signing in…");try{const {error}=await db.auth.signInWithPassword({email:String(fd.get("email")).trim(),password:String(fd.get("password"))});if(error){status(error.message);return;}form.reset();await session();}finally{b.disabled=false;}});
-$("logout").addEventListener("click",async()=>{await db.auth.signOut({scope:"local"});req++;report=null;$("dashboard").hidden=true;$("ownerTools").hidden=true;$("adminLink").hidden=true;$("login").hidden=false;$("logout").hidden=true;status("Signed out.");});
-$("refresh").addEventListener("click",()=>load());$("month").addEventListener("change",()=>{offset=0;load();});$("prev").addEventListener("click",()=>{offset=Math.max(0,offset-100);load(false);});$("next").addEventListener("click",()=>{offset+=100;load(false);});
+$("logout").addEventListener("click",async()=>{await db.auth.signOut({scope:"local"});req++;recordReq++;report=null;for(const id of ["shareBreakdown","shareBar","kpis","lifetime","chart","categories","transactions","invoices","accounts","rateHistory","roles"])$(id).replaceChildren();$("myShare").textContent="—";$("dashboard").hidden=true;$("ownerTools").hidden=true;$("adminLink").hidden=true;$("login").hidden=false;$("logout").hidden=true;status("Signed out.");});
+$("refresh").addEventListener("click",()=>load());$("month").addEventListener("change",()=>{offset=0;recordOffset=0;recordReq++;load();});$("prev").addEventListener("click",()=>{offset=Math.max(0,offset-100);load(false);});$("next").addEventListener("click",()=>{offset+=100;load(false);});
+$("recordDetails").addEventListener("toggle",()=>{if($("recordDetails").open)loadRecords();});
+$("recordKind").addEventListener("change",()=>{recordOffset=0;loadRecords();});
+$("recordRefresh").addEventListener("click",()=>loadRecords());
+$("recordPrev").addEventListener("click",()=>{recordOffset=Math.max(0,recordOffset-100);loadRecords();});
+$("recordNext").addEventListener("click",()=>{recordOffset+=100;loadRecords();});
 $("rateForm").addEventListener("submit",async e=>{e.preventDefault();const fd=new FormData(e.currentTarget),l=Number(fd.get("landowner")),m=Number(fd.get("manager")),effective=String(fd.get("effective"));if(!report?.owner||l<0||m<0||l+m>100||!/^\d{4}-\d{2}$/.test(effective)){status("Enter valid rates totaling no more than 100%.");return;}if(!confirm("Apply these rates from "+effective+"? This may recalculate estimates for that month and later months."))return;const {error}=await db.from("fz_profit_share_rates").upsert({effective_month:effective+"-01",landowner_pct:l,manager_pct:m});if(error){status(error.message);return;}await load();status("Share rates saved.");});
 $("accountForm").addEventListener("submit",async e=>{e.preventDefault();if(!report?.owner)return;const form=e.currentTarget,fd=new FormData(form),b=form.querySelector("button");b.disabled=true;try{const {data,error}=await db.functions.invoke("fieldzero-profit-partner-admin",{body:Object.fromEntries(fd)});if(error){let msg=error.message;try{msg=(await error.context.json()).error||msg;}catch{}status(msg);return;}form.reset();await loadOwner(report);status(data.message);}finally{b.disabled=false;}});
 $("passwordForm").addEventListener("submit",async e=>{e.preventDefault();const {error}=await db.auth.updateUser({password:new FormData(e.currentTarget).get("password")});if(!error)e.currentTarget.reset();status(error?error.message:"Password updated.");});
